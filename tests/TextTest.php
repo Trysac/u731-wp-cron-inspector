@@ -4,62 +4,33 @@ declare(strict_types=1);
 
 namespace Trysac\WpCronInspector\Tests;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Trysac\WpCronInspector\BlankInputException;
-use Trysac\WpCronInspector\Text;
+use Trysac\WpCronInspector\Problem;
+use Trysac\WpCronInspector\Report;
 
-/**
- * Tests of the public API.
- *
- * @internal
- */
 final class TextTest extends TestCase
 {
-    /**
-     * @return iterable<string, array{string, string}>
-     */
-    public static function examples(): iterable
+    public function testToTextCountsEveryCodeInSeverityOrder(): void
     {
-        yield 'surrounding spaces' => ['  Hello World ', 'hello world'];
+        $report = new Report([
+            new Problem('invalid-entry', null, null, ['key' => 'bad']),
+            new Problem('unknown-schedule', 'sched', 400, ['schedule' => 'x']),
+            new Problem('orphan', 'd', 400),
+            new Problem('duplicate', 'c', 300, ['times' => [300, 400]]),
+            new Problem('late', 'b', 200, ['delay' => 2]),
+            new Problem('late', 'a', 100, ['delay' => 1]),
+        ]);
 
-        yield 'upper case' => ['ABC', 'abc'];
-
-        yield 'tabs and newlines' => ["\tx\n", 'x'];
+        self::assertSame(
+            '2 late, 1 duplicate, 1 orphan, 1 unknown-schedule, 1 invalid-entry',
+            $report->toText(),
+        );
     }
 
-    /**
-     * @return iterable<string, array{string}>
-     */
-    public static function blanks(): iterable
+    public function testToTextForSingleProblem(): void
     {
-        yield 'empty' => [''];
+        $report = new Report([new Problem('orphan', 'h', 1)]);
 
-        yield 'spaces' => ['   '];
-
-        yield 'tab and newline' => ["\t\n"];
-    }
-
-    #[DataProvider('examples')]
-    public function testTrimsAndLowercases(string $input, string $want): void
-    {
-        self::assertSame($want, Text::normalize($input));
-    }
-
-    #[DataProvider('blanks')]
-    public function testRejectsBlankInput(string $input): void
-    {
-        $this->expectException(BlankInputException::class);
-        $this->expectExceptionMessage('input is blank');
-        Text::normalize($input);
-    }
-
-    public function testTheExceptionKeepsItsMessageAndCause(): void
-    {
-        $cause = new \RuntimeException('cause');
-        $error = new BlankInputException('custom', $cause);
-        self::assertSame('custom', $error->getMessage());
-        self::assertSame($cause, $error->getPrevious());
-        self::assertSame(0, $error->getCode());
+        self::assertSame('1 orphan', $report->toText());
     }
 }

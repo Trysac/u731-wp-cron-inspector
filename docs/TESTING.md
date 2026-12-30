@@ -3,35 +3,29 @@
 ## Running
 
 ```sh
-php vendor/bin/phpunit   # PHPUnit tests, property tests included
-php scripts/check.php    # every gate, as CI and the factory run it
+php vendor/bin/phpunit
+php scripts/check.php
 ```
 
 ## Policy
 
-- Line coverage of `src/` (measured by PHPUnit with pcov or Xdebug) must stay at or above 80 %;
-  the gate fails below it.
-- Tests exercise the public API. They assert every observable effect: returned values, thrown
-  exceptions (`expectException`) and their messages.
-- Property tests state invariants such as idempotence or round trips: a data provider generates
-  inputs with `Random\Randomizer` over a seeded `Mt19937` engine, so every run checks the same cases.
-- Each bug fix starts with a failing test that reproduces it.
-- Tests are deterministic: no network, no wall clock, no dependence on test order (PHPUnit runs
-  them in random order).
+- Tests exercise the public API and assert returned values and expected exceptions.
+- Tests are deterministic: they use fixed clocks and in-memory registries, and they perform no network access. `RegistryTest::testSystemClockReturnsCurrentTime()` checks `SystemClock::now()` against the `time()` bounds around the call.
+- WordPress functions are replaced with local function stubs in the test files.
+- The no-writes test calls every check and asserts that `wp_schedule_event`, `wp_unschedule_event`, and `update_option` receive `0` calls through `InspectorWriteSpy`.
 
 ## Tiers
 
-- Local tier (every gate run, coverage measured here): unit and property tests, plus conformance
-  on small fixtures kept in the repository.
-- CI tier: conformance that needs an external tool or a download. Mark the test class or method
-  with `#[Group('conformance')]`; the tests gate excludes the group (`--exclude-group
-  conformance`) unless `scripts/check.php` runs with `FABRICA_CI=1`, while PHPStan always
-  analyses it. The CI `conformance` job sets `FABRICA_CI=1` and runs the full suite. Tools are
-  installed by the optional `ci/conformance-setup.sh` (bash, CI only; verify every download
-  against a pinned SHA-256), and tests call `self::markTestSkipped()` with a clear message when
-  their tool is missing.
+There is one tier: PHPUnit tests in `tests/`, run locally. There are no conformance or external-service tests.
 
 ## Layout
 
-Tests live in `tests/` in the namespace `Trysac\WpCronInspector\Tests`, one `*Test.php` class per
-area. Fixtures and golden files go in `tests/fixtures/` (read them with `__DIR__ . '/fixtures/...'`).
+Tests live in `tests/` in the namespace `Trysac\WpCronInspector\Tests`.
+
+- `CronTableTest.php` — parses valid tables and ignores `version`; records damaged timestamp, hook, event, missing schedule, and non-array args entries; confirms no PHP warnings for damaged input; accepts `false` as a one-off schedule; checks `next()` returns the nearest timestamp or `null`.
+- `InspectorTest.php` — reports a late event with delay `3600`; checks the default `60` second margin; detects duplicates and reports both times; reports orphan and unknown-schedule events; ignores `version` and reports invalid entries; checks `next()`; confirms no writes with the write spy.
+- `RegistryTest.php` — checks `SystemClock`, `WordPressHookRegistry::hasAction()` delegation to `has_action()`, and `WordPressScheduleRegistry::hasSchedule()` delegation to `wp_get_schedules()` using local stubs.
+- `ReportTest.php` — checks deterministic JSON ordering by severity, hook, and time; checks `toText()` counts and the empty report; checks `Duration::format()` for `0`, `59`, `3600`, and `90061`; checks that negative durations throw `InvalidArgumentException`.
+- `ReadmeTest.php` — runs the README example as written and compares its output with the block below it.
+- `TextTest.php` — checks `toText()` counts every code in severity order and formats a single-problem report.
+- `TextPropertiesTest.php` — checks that input order does not change JSON or text output and that repeated `toJson()` calls return identical bytes.
