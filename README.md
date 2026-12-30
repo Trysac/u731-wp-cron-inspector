@@ -1,52 +1,78 @@
 # wp-cron-inspector
 
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![CI](https://github.com/Trysac/u731-wp-cron-inspector/actions/workflows/ci.yml/badge.svg)](https://github.com/Trysac/u731-wp-cron-inspector/actions/workflows/ci.yml)
+Reads the WordPress cron option array and reports **late**, **duplicated**, **orphaned**, **unknown-schedule** and **invalid-entry** problems, with the reason and the time since each event was due.
 
-Reads the WordPress cron table and reports late, duplicated and orphaned events, with the reason and the time since each was due
+> [!NOTE]
+> This library is **read-only**. It never schedules, unschedules, or deletes events, and it never writes to the `cron` option.
 
-## Problem
+## Installation
 
-Describe in two or three sentences the concrete problem this utility solves, who hits it, and what
-they do today without it. Replace this paragraph when the first real feature lands.
+The package is not published yet. Install it directly from the repository:
 
-## Install
-
-```sh
-composer require trysac/u731-wp-cron-inspector
+```bash
+composer config repositories.wp-cron-inspector vcs https://github.com/Trysac/u731-wp-cron-inspector
+composer require trysac/u731-wp-cron-inspector:dev-main
 ```
-
-Until it is published on Packagist, add this repository as a VCS repository in your
-`composer.json` and require a release tag. Requires PHP 8.4 or newer. No dependencies outside the
-PHP standard library.
 
 ## Usage
 
 ```php
-<?php
+use Trysac\WpCronInspector\{CronTable, Inspector, SystemClock, WordPressHookRegistry, WordPressScheduleRegistry};
 
-declare(strict_types=1);
-
-use Trysac\WpCronInspector\Text;
-
-// normalize() trims surrounding whitespace and lower-cases the text.
-$name = Text::normalize('  Hello World '); // 'hello world'
-
-// Blank input is rejected explicitly instead of returning an empty string.
-Text::normalize('   '); // throws BlankInputException ('input is blank')
+$raw = get_option('cron');
+$table = CronTable::fromArray(is_array($raw) ? $raw : []);
+$inspector = new Inspector($table, new SystemClock(), new WordPressHookRegistry(), new WordPressScheduleRegistry());
+$report = $inspector->inspect();
+echo $report->toText(), PHP_EOL;
+foreach ($report->problems() as $problem) {
+    echo $problem->label(), ': ', $problem->reason(), PHP_EOL;
+}
 ```
 
-## Documentation
+For a table with two late events, one event scheduled twice and one event left by a removed plugin, it prints:
 
-- [Architecture](docs/ARCHITECTURE.md) and [decisions](docs/decisions/)
-- [Testing](docs/TESTING.md) and [security](docs/SECURITY.md)
-- [Project record](docs/PROJECT.md) and [stack](docs/STACK.md)
-- [Changelog](CHANGELOG.md) and [contributing guide](CONTRIBUTING.md)
+```text
+2 late, 1 duplicate, 1 orphan
+late mail_queue: the event has not run; due 1h 0m 0s ago
+late send_digest: the event has not run; due 1h 0m 0s ago
+duplicate sync: 2 events have the same arguments
+orphan old_plugin_task: no callback is registered for the hook
+```
+
+`$report->toJson()` returns the same problems as JSON, with the code, reason, hook, time and details of each one.
+Run it where the plugins and the theme are loaded: a hook added only on some requests looks orphaned in the others.
+
+The WordPress functions (`has_action`, `wp_get_schedules`) are replaced with test doubles in the test suite. This library has not been executed inside a real WordPress site; it is verified with unit tests using fixed clocks and in-memory registries.
 
 ## How to verify
 
-Run `make ci` from the repository root. It runs the same gate as the factory and CI, and it must pass before a pull request.
+Run every quality gate locally:
 
-## License
+```bash
+composer install
+php scripts/check.php
+```
 
-[MIT](LICENSE) (c) 2026 Miguel Gomez
+Run only the test suite:
+
+```bash
+php vendor/bin/phpunit
+```
+
+## Public API
+
+- `Inspector` — constructor `(CronTable $table, Clock $clock, HookRegistry $hookRegistry, ScheduleRegistry $scheduleRegistry, int $margin = 60)`. `inspect(): Report` runs every check. `next(string $hook): ?int` returns the nearest scheduled time for the hook or `null`. The `margin` option is the number of seconds an event may be late before it is reported; an event is late when `now - timestamp > margin`. A negative margin throws `InvalidArgumentException`.
+- `CronTable` — `fromArray(array $raw): self` parses the raw cron option array. It ignores the `version` key, validates each entry without emitting PHP warnings, and records damaged entries. `events(): list<ScheduledEvent>`, `invalidEntries(): list<array{key: string}>`, `next(string $hook): ?int`.
+- `Problem` — immutable value object with `code`, `hook`, `time`, `details(): array` `severity(): int`, `label(): string` (`orphan old_plugin_task`) and `reason(): string`. Every problem with a time has `details()['delay']`, the seconds since the event was due (`0` when it is not due yet). Codes are `late`, `duplicate`, `orphan`, `unknown-schedule`, and `invalid-entry`.
+- `Report` — `problems(): list<Problem>`, `toJson(): string`, `toText(): string`. Problems are ordered by severity, hook, and time. `toJson()` replaces bytes that are not valid UTF-8 with U+FFFD.
+- `ScheduledEvent` — immutable event with `timestamp`, `hook`, `schedule`, `args`, `interval`, and `key`.
+- `HookRegistry` — `hasAction(string $hook): bool`. `WordPressHookRegistry` delegates to `has_action()` and returns `false` when the function is not defined.
+- `ScheduleRegistry` — `hasSchedule(string $schedule): bool`. `WordPressScheduleRegistry` delegates to `wp_get_schedules()` and returns `false` when the function is not defined.
+- `Clock` — `now(): int`. `SystemClock` returns `time()`.
+- `Duration::format(int $seconds): string` formats a duration as `1h 0m 0s`, `59s`, and similar. It throws `InvalidArgumentException` for a negative duration.
+
+The parser validates structure but does not sanitize hook names, arguments, or schedule slugs; those values are used for comparison and reporting only. There is no explicit input size limit.
+
+## Security
+
+See [docs/SECURITY.md](docs/SECURITY.md) for the threat model.

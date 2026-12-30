@@ -4,50 +4,38 @@ declare(strict_types=1);
 
 namespace Trysac\WpCronInspector\Tests;
 
-use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
-use Random\Engine\Mt19937;
-use Random\Randomizer;
-use Trysac\WpCronInspector\Text;
+use Trysac\WpCronInspector\Problem;
+use Trysac\WpCronInspector\Report;
 
-/**
- * Property tests: invariants of Text::normalize() over generated inputs (a fixed seed keeps them reproducible).
- *
- * @internal
- */
 final class TextPropertiesTest extends TestCase
 {
-    private const int SEED = 20_260_101;
-    private const int CASES = 200;
-    private const string ALPHABET = " \t\n\rabcXYZ019-_.~é";
-
-    /**
-     * Non-blank strings of 1 to 40 characters drawn from a mixed alphabet.
-     *
-     * @return iterable<string, array{string}>
-     */
-    public static function inputs(): iterable
+    public function testInputOrderDoesNotChangeJsonOrText(): void
     {
-        $random = new Randomizer(new Mt19937(self::SEED));
-        for ($case = 0; $case < self::CASES; ++$case) {
-            $input = $random->getBytesFromString(self::ALPHABET, $random->getInt(1, 40));
-            if ('' !== trim($input)) {
-                yield "case {$case}" => [$input];
-            }
-        }
+        $lateB = new Problem('late', 'b', 200, ['delay' => 10]);
+        $lateA = new Problem('late', 'a', 100, ['delay' => 20]);
+        $duplicate = new Problem('duplicate', 'dup', 500, ['times' => [500, 600]]);
+        $orphan = new Problem('orphan', 'orphan', 300);
+        $unknown = new Problem('unknown-schedule', 'sched', 400, ['schedule' => 'x']);
+        $invalid = new Problem('invalid-entry', null, null, ['key' => 'bad']);
+
+        $reference = new Report([$lateB, $lateA, $duplicate, $orphan, $unknown, $invalid]);
+        $reversed = new Report([$invalid, $unknown, $orphan, $duplicate, $lateA, $lateB]);
+        $shuffled = new Report([$duplicate, $lateB, $unknown, $lateA, $invalid, $orphan]);
+
+        self::assertSame($reference->toJson(), $reversed->toJson());
+        self::assertSame($reference->toJson(), $shuffled->toJson());
+        self::assertSame($reference->toText(), $reversed->toText());
+        self::assertSame($reference->toText(), $shuffled->toText());
     }
 
-    #[DataProvider('inputs')]
-    public function testNormalizingTwiceChangesNothing(string $input): void
+    public function testJsonIsStableAcrossRepeatedCalls(): void
     {
-        $once = Text::normalize($input);
-        self::assertSame($once, Text::normalize($once));
-    }
+        $report = new Report([
+            new Problem('late', 'b', 200, ['delay' => 10]),
+            new Problem('late', 'a', 100, ['delay' => 20]),
+        ]);
 
-    #[DataProvider('inputs')]
-    public function testOutputHasNoSurroundingWhitespace(string $input): void
-    {
-        $output = Text::normalize($input);
-        self::assertSame(trim($output), $output);
+        self::assertSame($report->toJson(), $report->toJson());
     }
 }
